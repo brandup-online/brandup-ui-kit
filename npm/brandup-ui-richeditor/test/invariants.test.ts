@@ -213,7 +213,8 @@ describe("char offsets invariants", () => {
 		return blocks.join("");
 	}
 
-	// Все позиции каретки: внутри текста и на концах строк (после <br> и в начале блока).
+	// Все позиции каретки: внутри текста, по обе стороны <br> и в начале блока. Позиция перед
+	// <br> — та, где текстового узла нет вовсе: начало строки, с которой содержимое начинается.
 	function positions(root: HTMLElement): Array<[Node, number]> {
 		const list: Array<[Node, number]> = [];
 		const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
@@ -222,7 +223,10 @@ describe("char offsets invariants", () => {
 			if (n.nodeType === Node.TEXT_NODE) {
 				for (let i = 0; i <= (n as Text).length; i++) list.push([n, i]);
 			} else if (n.nodeName === "BR" && n.parentNode) {
-				list.push([n.parentNode, Array.prototype.indexOf.call(n.parentNode.childNodes, n) + 1]);
+				const index = Array.prototype.indexOf.call(n.parentNode.childNodes, n);
+				list.push([n.parentNode, index], [n.parentNode, index + 1]);
+			} else if (n.parentNode === root) {
+				list.push([n, 0]);
 			}
 		}
 
@@ -269,6 +273,50 @@ describe("char offsets invariants", () => {
 		}
 
 		expect(checked).toBeGreaterThan(1000);
+	});
+
+	// Смещение 0 перед ведущими переносами: обход не находил его вовсе, и текстовому узлу за
+	// переносами доставалось смещение −(число переносов) — setStart бросал IndexSizeError,
+	// а без текста после переносов каретка уезжала в конец.
+	it.each([
+		["line breaks", "<br><br>Hello world"],
+		["empty blocks", "<p></p><p></p><p>Hello world</p>"],
+		["empty lines in blocks", "<p><br></p><p><br></p><p>Hello world</p>"],
+		["line breaks only", "<br><br>"],
+		["an emptied format tag", "<p><b></b><br></p><p>Hello world</p>"],
+		["an emptied format tag at root", "<b></b><br>Hello world"],
+		["an emptied link", '<p><a href="#"></a></p><p>Hello world</p>'],
+	])("puts the caret at the very start before leading %s", (_case, html) => {
+		const root = makeRoot(html);
+		const selection = window.getSelection()!;
+
+		restoreSelection(root, 0, 0, selection);
+
+		const range = selection.getRangeAt(0);
+		expect(range.collapsed).toBe(true);
+		expect(selectionCharBounds(root, range)).toEqual([0, 0]);
+
+		// Не внутри тега формата: опустевший тег остаётся в поле, пока его не вычистят, и
+		// каретка в нём сделала бы оформленным всё, что напечатают дальше.
+		const container = range.startContainer;
+		const el = container.nodeType === Node.ELEMENT_NODE ? (container as Element) : container.parentElement;
+		expect(el?.closest("b, a")).toBeNull();
+
+		const before = document.createRange();
+		before.selectNodeContents(root);
+		before.setEnd(range.startContainer, range.startOffset);
+		expect(before.toString()).toBe("");
+		expect(before.cloneContents().querySelector("br")).toBeNull();
+	});
+
+	it("keeps the end of the selection when it starts before leading line breaks", () => {
+		const root = makeRoot("<br><br>Hello world");
+		const selection = window.getSelection()!;
+
+		restoreSelection(root, 0, 7, selection);
+
+		expect(selectionCharBounds(root, selection.getRangeAt(0))).toEqual([0, 7]);
+		expect(selection.toString()).toBe("Hello");
 	});
 });
 

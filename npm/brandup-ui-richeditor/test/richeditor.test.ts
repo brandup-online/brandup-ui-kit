@@ -2594,6 +2594,28 @@ describe("RichEditor released focus", () => {
 		expect(editor.getValue()).toBe("раз! два");
 	});
 
+	// Браузер при фокусе ставит каретку в начало, и её снимок [0, 0] возвращался в текстовый
+	// узел за ведущими пустыми строками со смещением −2 — фокус падал с IndexSizeError.
+	it("returns the caret to the start of a text that begins with empty lines", () => {
+		const editor = take(
+			makeEditor({ keepFocus: false, format: false, multiline: true, paragraph: "break", value: "\n\nраз два" })
+		);
+		expect(editor.editable.innerHTML).toBe("<p><br></p><p><br></p><p>раз два</p>");
+
+		caretAt(editor.editable.firstChild!, 0);
+		expect(editor.caretSnapshot()).toEqual([0, 0]);
+
+		editor.releaseFocus();
+		expect(() => editor.focus()).not.toThrow();
+
+		// в первой строке, а не между блоками: содержимое при снятии фокуса пересобрано,
+		// поэтому первый абзац берём заново
+		expect(focused(editor)).toBe(true);
+		expect(editor.caretSnapshot()).toEqual([0, 0]);
+		const range = window.getSelection()!.getRangeAt(0);
+		expect([range.startContainer, range.startOffset]).toEqual([editor.editable.firstChild, 0]);
+	});
+
 	// снятие фокуса — не конец ввода: нормализация обрезала бы пробел у каретки
 	it("does not normalize while the focus is released", () => {
 		const editor = take(makeEditor({ keepFocus: false, value: "раз" }));

@@ -255,8 +255,24 @@ export function mapCharOffset(before: string, after: string, offset: number): nu
 type CharPosition = { node: Node; offset: number };
 
 /**
+ * Самое начало содержимого: в глубину по первым блокам. Не сам корень — там каретка стояла бы
+ * между блоками, и набранное легло бы мимо них. И не глубже блока: первым в строке бывает
+ * опустевший тег формата, и каретка в нём оформила бы всё, что напечатают дальше.
+ */
+function contentStart(root: HTMLElement): CharPosition {
+	let node: Node = root;
+	for (let child = node.firstChild; child; child = node.firstChild) {
+		if (child.nodeType !== Node.ELEMENT_NODE || !blockTypeOfTag((child as HTMLElement).tagName)) break;
+		node = child;
+	}
+
+	return { node, offset: 0 };
+}
+
+/**
  * Находит узлы и локальные смещения для пары абсолютных смещений за один обход.
- * Смещение за пределами содержимого прижимается к его концу.
+ * Смещение за пределами содержимого прижимается к его границе: отрицательное — к началу,
+ * за концом — к концу.
  */
 function locateChars(root: HTMLElement, lower: number, upper: number): [CharPosition, CharPosition] | null {
 	let count = 0;
@@ -270,15 +286,27 @@ function locateChars(root: HTMLElement, lower: number, upper: number): [CharPosi
 
 			// конец текстового узла — это конец строки, а не её начало: смещение, равное ему,
 			// принадлежит тексту, а следующая позиция (+1) — уже переносу
-			if (!low && count + length >= lower) low = { node: unit.node, offset: lower - count };
+			if (!low && count + length >= lower) low = { node: unit.node, offset: Math.max(0, lower - count) };
 			if (count + length >= upper) {
-				high = { node: unit.node, offset: upper - count };
+				high = { node: unit.node, offset: Math.max(0, upper - count) };
 				return true;
 			}
 
 			count += length;
 			last = { node: unit.node, offset: length };
 			return false;
+		}
+
+		// Позиция 0 перед ведущим переносом: проверка ниже идёт уже после инкремента и её
+		// не видит, а текста до переноса, который бы её занял, нет. Без этого её забирал
+		// первый текстовый узел за переносами — со смещением −(число переносов).
+		if (count === 0) {
+			const start = contentStart(root);
+			if (!low && lower <= 0) low = start;
+			if (upper <= 0) {
+				high = start;
+				return true;
+			}
 		}
 
 		count++;
